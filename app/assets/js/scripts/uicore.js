@@ -37,32 +37,55 @@ webFrame.setVisualZoomLevelLimits(1, 1)
 
 // Initialize auto updates in production environments.
 let updateCheckListener
+let updateUIReady = false
+let launcherUpdateAllowsPlay = isDev
 if(!isDev){
     ipcRenderer.on('autoUpdateNotification', (_event, action, data) => {
+        if(!updateUIReady){
+            return
+        }
         switch(action) {
             case 'update-available':
+                launcherUpdateAllowsPlay = false
                 setLaunchEnabled(false)
                 showUpdateUI(data)
                 prepareUpdateTab(data)
                 break
+            case 'download-progress':
+                launcherUpdateAllowsPlay = false
+                setLaunchEnabled(false)
+                settingsUpdateButtonStatus(`${Lang.queryJS('settings.updates.downloadingButton')} ${Math.round(data.percent)} %`, true)
+                break
             case 'update-not-available':
+                launcherUpdateAllowsPlay = true
                 setLaunchEnabled(ConfigManager.getSelectedServer() != null)
                 prepareUpdateTab()
                 break
             case 'update-downloaded':
+                launcherUpdateAllowsPlay = false
+                setLaunchEnabled(false)
                 prepareUpdateTab(data)
                 settingsUpdateButtonStatus(Lang.queryJS('settings.updates.installingButton'), true)
                 break
             case 'checking-for-update':
+                launcherUpdateAllowsPlay = false
                 setLaunchEnabled(false)
                 break
             case 'realerror':
+                launcherUpdateAllowsPlay = false
                 loggerAutoUpdater.error('Update check failed.', data)
-                setLaunchEnabled(ConfigManager.getSelectedServer() != null)
+                setLaunchEnabled(false)
                 prepareUpdateTab()
                 break
         }
     })
+}
+
+function initializeUpdateDisplay(){
+    if(!isDev){
+        updateUIReady = true
+        ipcRenderer.send('autoUpdateAction', 'getUpdateStatus')
+    }
 }
 
 /**

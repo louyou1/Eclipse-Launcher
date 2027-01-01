@@ -95,11 +95,14 @@ function setDownloadPercentage(percent){
  * @param {boolean} val True to enable, false to disable.
  */
 function setLaunchEnabled(val){
-    document.getElementById('launch_button').disabled = !val
+    document.getElementById('launch_button').disabled = !(val && launcherUpdateAllowsPlay)
 }
 
 // Bind launch button
 document.getElementById('launch_button').addEventListener('click', async e => {
+    if(!launcherUpdateAllowsPlay || !(await require('electron').ipcRenderer.invoke('canLaunchGame'))){
+        return
+    }
     loggerLanding.info('Launching game..')
     try {
         const server = (await DistroAPI.getDistribution()).getServerById(ConfigManager.getSelectedServer())
@@ -447,6 +450,10 @@ const MIN_LINGER = 5000
 
 async function dlAsync(login = true) {
 
+    if(login && !(await require('electron').ipcRenderer.invoke('canLaunchGame'))){
+        return
+    }
+
     // Login parameter is temporary for debug purposes. Allows testing the validation/downloads without
     // launching the game.
 
@@ -614,6 +621,11 @@ async function dlAsync(login = true) {
 
         try {
             await pb.prepare()
+
+            if(!(await require('electron').ipcRenderer.invoke('canLaunchGame'))){
+                toggleLaunchArea(false)
+                return
+            }
 
             // Build Minecraft process.
             proc = pb.build()

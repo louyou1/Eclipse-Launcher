@@ -16,56 +16,91 @@ const LangLoader                        = require('./app/assets/js/langloader')
 // Setup Lang
 LangLoader.setupLanguage()
 
-// Setup auto updater.
-function initAutoUpdater(event, data) {
+// Keep update checks independent of the distribution index and retain the last
+// status for the renderer if it initializes after the check has started.
+let updateStatus = null
+let availableUpdate = null
+let updaterConfigured = false
+function notifyUpdate(action, data){
+    if(action === 'update-available'){
+        availableUpdate = data
+    }
+    updateStatus = { action, data }
+    if(win && !win.isDestroyed() && !win.webContents.isDestroyed()){
+        win.webContents.send('autoUpdateNotification', action, data)
+    }
+}
 
-    autoUpdater.allowPrerelease = Boolean(data)
-    
-    if(isDev){
-        autoUpdater.autoInstallOnAppQuit = false
-        autoUpdater.updateConfigPath = path.join(__dirname, 'dev-app-update.yml')
+function configureUpdater(){
+    if(updaterConfigured || isDev){
+        return
     }
-    if(process.platform === 'darwin'){
-        autoUpdater.autoDownload = false
+    updaterConfigured = true
+    const logPath = path.join(app.getPath('userData'), 'logs', 'updater.log')
+    const writeUpdateLog = message => {
+        try {
+            fs.mkdirSync(path.dirname(logPath), { recursive: true })
+            fs.appendFileSync(logPath, `[${new Date().toISOString()}] ${message}\n`)
+        } catch(error) {
+            console.error('Unable to write updater log', error)
+        }
     }
-    autoUpdater.on('update-available', (info) => {
-        event.sender.send('autoUpdateNotification', 'update-available', info)
-    })
-    autoUpdater.on('update-downloaded', (info) => {
-        event.sender.send('autoUpdateNotification', 'update-downloaded', info)
-        // Apply the update as soon as the renderer has time to show its status.
+    autoUpdater.logger = {
+        info: writeUpdateLog,
+        warn: writeUpdateLog,
+        error: writeUpdateLog,
+        debug: writeUpdateLog
+    }
+    autoUpdater.autoDownload = true
+    autoUpdater.on('checking-for-update', () => notifyUpdate('checking-for-update'))
+    autoUpdater.on('update-available', info => notifyUpdate('update-available', info))
+    autoUpdater.on('update-not-available', info => notifyUpdate('update-not-available', info))
+    autoUpdater.on('download-progress', progress => notifyUpdate('download-progress', progress))
+    autoUpdater.on('update-downloaded', info => {
+        notifyUpdate('update-downloaded', info)
         setTimeout(() => autoUpdater.quitAndInstall(), 1500)
     })
-    autoUpdater.on('update-not-available', (info) => {
-        event.sender.send('autoUpdateNotification', 'update-not-available', info)
+    autoUpdater.on('error', error => {
+        writeUpdateLog(error.stack || error.message)
+        notifyUpdate('realerror', error.message)
     })
-    autoUpdater.on('checking-for-update', () => {
-        event.sender.send('autoUpdateNotification', 'checking-for-update')
-    })
-    autoUpdater.on('error', (err) => {
-        event.sender.send('autoUpdateNotification', 'realerror', err)
-    }) 
-
-    // Check for a new launcher release as soon as the updater is initialized.
-    autoUpdater.checkForUpdates()
-        .catch(err => {
-            event.sender.send('autoUpdateNotification', 'realerror', err)
-        })
 }
+
+function checkForLauncherUpdates(){
+    configureUpdater()
+    if(!updaterConfigured){
+        return
+    }
+    // The error event records and displays failures.
+    autoUpdater.checkForUpdates().catch(() => {})
+}
+
+// Minecraft may start only after a successful check finds no newer release.
+ipcMain.handle('canLaunchGame', () => isDev || updateStatus?.action === 'update-not-available')
 
 // Open channel to listen for update actions.
 ipcMain.on('autoUpdateAction', (event, arg, data) => {
     switch(arg){
         case 'initAutoUpdater':
-            console.log('Initializing auto updater.')
-            initAutoUpdater(event, data)
+            configureUpdater()
+            autoUpdater.allowPrerelease = Boolean(data)
+            if(updateStatus){
+                event.sender.send('autoUpdateNotification', updateStatus.action, updateStatus.data)
+            } else {
+                checkForLauncherUpdates()
+            }
             event.sender.send('autoUpdateNotification', 'ready')
             break
         case 'checkForUpdate':
-            autoUpdater.checkForUpdates()
-                .catch(err => {
-                    event.sender.send('autoUpdateNotification', 'realerror', err)
-                })
+            checkForLauncherUpdates()
+            break
+        case 'getUpdateStatus':
+            if(updateStatus){
+                if(updateStatus.action === 'download-progress' && availableUpdate){
+                    event.sender.send('autoUpdateNotification', 'update-available', availableUpdate)
+                }
+                event.sender.send('autoUpdateNotification', updateStatus.action, updateStatus.data)
+            }
             break
         case 'allowPrereleaseChange':
             if(!data){

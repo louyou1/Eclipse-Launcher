@@ -1,4 +1,5 @@
 const {ipcRenderer}  = require('electron')
+const isDev          = require('./isdev')
 const fs             = require('fs-extra')
 const os             = require('os')
 const path           = require('path')
@@ -16,6 +17,11 @@ logger.info('Loading..')
 
 // Load ConfigManager
 ConfigManager.load()
+
+// Check launcher updates even when the server distribution is unavailable.
+if(!isDev){
+    ipcRenderer.send('autoUpdateAction', 'initAutoUpdater', ConfigManager.getAllowPrerelease())
+}
 
 // Yuck!
 // TODO Fix this
